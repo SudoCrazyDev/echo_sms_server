@@ -38,14 +38,14 @@ export default function Home() {
 
   return (
     <div className='space-y-8'>
-      <section className='rounded-3xl border border-border bg-card p-8 shadow-sm'>
+      <section className='rounded-3xl border border-border bg-card p-8 shadow-[0_12px_28px_rgba(15,23,42,0.06)]'>
         <div className='space-y-4'>
           <p className='text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground'>
             Echo SMS Server
           </p>
-          <h1 className='text-3xl font-semibold text-foreground'>Vibrant delivery control.</h1>
+          <h1 className='text-3xl font-semibold text-foreground'>Delivery control, simplified.</h1>
           <p className='max-w-xl text-sm text-muted-foreground'>
-            Monitor your API, manage users, and keep delivery stable from one vivid desktop dashboard.
+            Monitor your API, manage users, and keep delivery stable from one focused dashboard.
           </p>
           <div className='flex flex-wrap gap-3'>
             <Button onClick={handleCheckApi} disabled={apiStatus === 'loading'}>
@@ -60,7 +60,7 @@ export default function Home() {
 
       <section className='grid gap-6 lg:grid-cols-[1.2fr_0.8fr]'>
         <div className='space-y-6'>
-          <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+          <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
             <div className='flex items-center justify-between'>
               <div>
                 <h2 className='text-lg font-semibold text-foreground'>API status</h2>
@@ -86,7 +86,10 @@ export default function Home() {
               { label: 'Queued messages', value: '248' },
               { label: 'Success rate', value: '99.4%' },
             ].map((stat) => (
-              <div key={stat.label} className='rounded-2xl border border-border bg-card p-5 shadow-sm'>
+              <div
+                key={stat.label}
+                className='rounded-2xl border border-border bg-card p-5 shadow-[0_8px_20px_rgba(15,23,42,0.05)]'
+              >
                 <p className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
                   {stat.label}
                 </p>
@@ -100,7 +103,7 @@ export default function Home() {
         </div>
 
         <div className='space-y-6'>
-          <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+          <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
             <h3 className='text-lg font-semibold text-foreground'>Quick actions</h3>
             <p className='text-sm text-muted-foreground'>
               Launch common tasks to keep messages flowing.
@@ -112,7 +115,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+          <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
             <h3 className='text-lg font-semibold text-foreground'>Recent activity</h3>
             <p className='text-sm text-muted-foreground'>Latest service events.</p>
             <ul className='mt-4 space-y-3 text-sm text-muted-foreground'>

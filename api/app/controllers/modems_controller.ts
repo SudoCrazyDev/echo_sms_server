@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { SerialPort, ReadlineParser } from 'serialport'
 import Modem from '#models/modem'
+import SmsListener from '#services/sms_listener'
 
 const openPort = (port: SerialPort) =>
   new Promise<void>((resolve, reject) => {
@@ -9,8 +10,25 @@ const openPort = (port: SerialPort) =>
 
 const closePort = (port: SerialPort) =>
   new Promise<void>((resolve) => {
+    if (!port.isOpen) {
+      resolve()
+      return
+    }
     port.close(() => resolve())
   })
+
+const attachErrorGuard = (port: SerialPort) => {
+  const noop = () => {}
+  port.on('error', noop)
+  // Return a function that delays detachment to allow pending error events to be handled
+  return () => {
+    setImmediate(() => {
+      port.off('error', noop)
+    })
+  }
+}
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const sendCommand = (
   port: SerialPort,
@@ -62,6 +80,43 @@ const sendCommand = (
     })
   })
 
+const testPort = async (portPath: string, baudRates: number[]) => {
+  for (const baudRate of baudRates) {
+    const port = new SerialPort({ path: portPath, baudRate, autoOpen: false })
+    const parser = port.pipe(new ReadlineParser({ delimiter: '\r\n' }))
+    let isOpen = false
+    const detachGuard = attachErrorGuard(port)
+
+    try {
+      await openPort(port)
+      isOpen = true
+      await sendCommand(port, parser, 'AT', 8000)
+      // Success - close port before returning
+      await closePort(port)
+      isOpen = false
+      await delay(100) // Small delay to let hardware settle
+      detachGuard()
+      return { ok: true, baudRate }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      try {
+        if (isOpen) {
+          await closePort(port)
+          isOpen = false
+        }
+      } catch {
+        // Ignore close errors
+      }
+      await delay(100)
+      detachGuard()
+      if (message.includes('Timeout')) continue
+      return { ok: false, baudRate, error: message }
+    }
+  }
+
+  return { ok: false, baudRate: baudRates[0], error: 'No response' }
+}
+
 export default class ModemsController {
   async index() {
     return Modem.all()
@@ -79,31 +134,151 @@ export default class ModemsController {
       friendlyName: payload.friendlyName,
     })
 
-    return response.created(modem)
+    // Start the listener for the new modem
+    const started = await SmsListener.startModem(modem.id)
+
+    return response.created({
+      ...modem.toJSON(),
+      listenerActive: started,
+    })
+  }
+
+  async startListener({ request, response }: HttpContext) {
+    const modemId = Number(request.input('modemId'))
+
+    if (!modemId) {
+      return response.badRequest({ message: 'modemId is required.' })
+    }
+
+    const started = await SmsListener.startModem(modemId)
+
+    if (started) {
+      return response.ok({ message: 'Modem listener started successfully.', active: true })
+    } else {
+      return response.internalServerError({
+        message: 'Failed to start modem listener. Check the console for details.',
+        active: false,
+      })
+    }
+  }
+
+  async listenerStatus({ request, response }: HttpContext) {
+    const modemId = Number(request.input('modemId'))
+
+    if (!modemId) {
+      return response.badRequest({ message: 'modemId is required.' })
+    }
+
+    const active = SmsListener.isActive(modemId)
+    return response.ok({ active })
+  }
+
+  async destroy({ request, response }: HttpContext) {
+    const modemId = Number(request.param('id'))
+
+    if (!modemId) {
+      return response.badRequest({ message: 'Modem ID is required.' })
+    }
+
+    const modem = await Modem.find(modemId)
+    if (!modem) {
+      return response.notFound({ message: 'Modem not found.' })
+    }
+
+    // Stop the listener if active
+    await SmsListener.stopModem(modem.comPort)
+
+    // Delete the modem
+    await modem.delete()
+
+    return response.ok({ message: 'Modem deleted successfully.' })
   }
 
   async test({ request, response }: HttpContext) {
     const portPath = request.input('port')
+    const baudRate = Number(request.input('baudRate', 115200))
 
     if (!portPath) {
       return response.badRequest({ message: 'Port is required.' })
     }
 
-    const port = new SerialPort({ path: portPath, baudRate: 115200, autoOpen: false })
+    const port = new SerialPort({ path: portPath, baudRate, autoOpen: false })
     const parser = port.pipe(new ReadlineParser({ delimiter: '\r\n' }))
     let isOpen = false
+    const detachGuard = attachErrorGuard(port)
 
     try {
       await openPort(port)
       isOpen = true
-      const responseLines = await sendCommand(port, parser, 'AT')
-      return response.ok({ ok: true, response: responseLines[0] ?? 'OK' })
+      const responseLines = await sendCommand(port, parser, 'AT', 8000)
+      await closePort(port)
+      isOpen = false
+      await delay(100)
+      detachGuard()
+      return response.ok({ ok: true, response: responseLines[0] ?? 'OK', baudRate })
     } catch (error) {
+      try {
+        if (isOpen) await closePort(port)
+      } catch {
+        // Ignore close errors
+      }
+      await delay(100)
+      detachGuard()
       return response.internalServerError({
         message: error instanceof Error ? error.message : 'Modem test failed.',
       })
-    } finally {
-      if (isOpen) await closePort(port)
+    }
+  }
+
+  async testAll({ response }: HttpContext) {
+    try {
+      const ports = await SerialPort.list()
+      const baudRates = [115200, 9600]
+      const results: Array<{
+        port: string
+        name: string
+        ok: boolean
+        baudRate: number | null
+        error: string | null
+      }> = []
+
+      // Test ports sequentially to avoid hardware conflicts
+      for (const port of ports) {
+        const name =
+          ('friendlyName' in port ? (port as { friendlyName?: string }).friendlyName : undefined) ||
+          port.manufacturer ||
+          port.pnpId ||
+          [port.vendorId, port.productId].filter(Boolean).join(':') ||
+          port.path
+
+        try {
+          const result = await testPort(port.path, baudRates)
+          results.push({
+            port: port.path,
+            name,
+            ok: result.ok,
+            baudRate: result.ok ? result.baudRate : null,
+            error: result.ok ? null : result.error,
+          })
+        } catch (error) {
+          results.push({
+            port: port.path,
+            name,
+            ok: false,
+            baudRate: null,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          })
+        }
+
+        // Small delay between ports to let hardware settle
+        await delay(200)
+      }
+
+      return response.ok(results)
+    } catch (error) {
+      return response.internalServerError({
+        message: error instanceof Error ? error.message : 'Unable to test ports.',
+      })
     }
   }
 
@@ -117,6 +292,7 @@ export default class ModemsController {
     const port = new SerialPort({ path: portPath, baudRate: 115200, autoOpen: false })
     const parser = port.pipe(new ReadlineParser({ delimiter: '\r\n' }))
     let isOpen = false
+    const detachGuard = attachErrorGuard(port)
 
     try {
       await openPort(port)
@@ -180,6 +356,12 @@ export default class ModemsController {
         return ciccidMatch?.[1] ?? 'Unavailable'
       })()
 
+      // Close port before responding
+      await closePort(port)
+      isOpen = false
+      await delay(100)
+      detachGuard()
+
       return response.ok({
         signalQuality,
         simStatus,
@@ -197,11 +379,16 @@ export default class ModemsController {
         },
       })
     } catch (error) {
+      try {
+        if (isOpen) await closePort(port)
+      } catch {
+        // Ignore close errors
+      }
+      await delay(100)
+      detachGuard()
       return response.internalServerError({
         message: error instanceof Error ? error.message : 'Unable to read modem status.',
       })
-    } finally {
-      if (isOpen) await closePort(port)
     }
   }
 }

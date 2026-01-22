@@ -45,6 +45,7 @@ export default defineConfig({
       file: () => import('@adonisjs/core/providers/repl_provider'),
       environment: ['repl', 'test'],
     },
+    () => import('@adonisjs/transmit/transmit_provider')
   ],
 
   /*
@@ -59,6 +60,7 @@ export default defineConfig({
     () => import('#start/routes'),
     () => import('#start/kernel'),
     () => import('#start/sms_listener'),
+    () => import('#start/transmit'),
   ],
 
   /*

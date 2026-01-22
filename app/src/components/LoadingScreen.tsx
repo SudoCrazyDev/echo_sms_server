@@ -4,11 +4,21 @@ type LoadingScreenProps = {
   status: 'loading' | 'error'
   message?: string
   onRetry?: () => void
+  isExiting?: boolean
 }
 
-export default function LoadingScreen({ status, message, onRetry }: LoadingScreenProps) {
+export default function LoadingScreen({
+  status,
+  message,
+  onRetry,
+  isExiting = false,
+}: LoadingScreenProps) {
   return (
-    <div className='relative flex min-h-screen items-center justify-center bg-background px-6 py-10'>
+    <div
+      className={`fixed inset-0 z-50 flex min-h-screen items-center justify-center bg-background px-6 py-10 transition-opacity duration-500 ${
+        isExiting ? 'pointer-events-none opacity-0' : 'opacity-100'
+      }`}
+    >
       <div className='relative w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-sm'>
         <div className='flex items-center gap-3'>
           <div className='flex h-10 w-10 items-center justify-center rounded-full border border-border bg-muted'>

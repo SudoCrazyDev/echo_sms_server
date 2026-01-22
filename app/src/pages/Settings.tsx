@@ -14,7 +14,7 @@ export default function Settings() {
       </div>
 
       <section className='grid gap-6 lg:grid-cols-2'>
-        <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+        <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
           <h3 className='text-lg font-semibold'>Server</h3>
           <p className='text-sm text-muted-foreground'>
             Manage the API endpoint and connection health.
@@ -35,7 +35,7 @@ export default function Settings() {
           </div>
         </div>
 
-        <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+        <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
           <h3 className='text-lg font-semibold'>Security</h3>
           <p className='text-sm text-muted-foreground'>
             Keep your operators and credentials safe.
@@ -59,7 +59,7 @@ export default function Settings() {
         </div>
       </section>
 
-      <section className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+      <section className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
         <div className='flex flex-wrap items-center justify-between gap-4'>
           <div>
             <h3 className='text-lg font-semibold'>Notifications</h3>

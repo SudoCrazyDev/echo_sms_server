@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
+import { Link } from 'react-router-dom'
+import { RefreshCw, Play, Trash2, Database } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
@@ -17,6 +19,9 @@ import { http } from '@/lib/http'
 type PortOption = {
   port: string
   name: string
+  ok?: boolean
+  baudRate?: number | null
+  error?: string | null
 }
 
 type ModemStatus = {
@@ -34,14 +39,7 @@ type SavedModem = {
   createdAt?: string
 }
 
-type ModemEvent = {
-  id: number
-  modemName: string
-  comPort: string
-  type: string
-  message: string
-  createdAt: string
-}
+type ListenerStatusMap = Record<number, { active: boolean; loading: boolean }>
 
 export default function Gsm() {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
@@ -51,6 +49,8 @@ export default function Gsm() {
   const [step, setStep] = useState(1)
   const [testStatus, setTestStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [testMessage, setTestMessage] = useState('')
+  const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [scanMessage, setScanMessage] = useState('')
   const [saveStatus, setSaveStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [saveMessage, setSaveMessage] = useState('')
   const [statusData, setStatusData] = useState<ModemStatus | null>(null)
@@ -61,8 +61,64 @@ export default function Gsm() {
   )
   const [savedModems, setSavedModems] = useState<SavedModem[]>([])
   const [savedModemsState, setSavedModemsState] = useState<'idle' | 'loading' | 'error'>('idle')
-  const [events, setEvents] = useState<ModemEvent[]>([])
-  const [eventsState, setEventsState] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [listenerStatus, setListenerStatus] = useState<ListenerStatusMap>({})
+
+  const loadListenerStatus = useCallback(async (modemIds: number[]) => {
+    for (const modemId of modemIds) {
+      try {
+        const response = await http.get<{ active: boolean }>('/modems/listener-status', {
+          params: { modemId },
+        })
+        setListenerStatus((prev) => ({
+          ...prev,
+          [modemId]: { active: response.data.active, loading: false },
+        }))
+      } catch {
+        setListenerStatus((prev) => ({
+          ...prev,
+          [modemId]: { active: false, loading: false },
+        }))
+      }
+    }
+  }, [])
+
+  const handleStartListener = async (modemId: number) => {
+    setListenerStatus((prev) => ({
+      ...prev,
+      [modemId]: { ...prev[modemId], loading: true },
+    }))
+    try {
+      const response = await http.post<{ active: boolean }>('/modems/start-listener', { modemId })
+      setListenerStatus((prev) => ({
+        ...prev,
+        [modemId]: { active: response.data.active, loading: false },
+      }))
+      if (response.data.active) {
+        setToast({ message: 'Modem listener started successfully.', type: 'success' })
+      } else {
+        setToast({ message: 'Failed to start modem listener. Check console for details.', type: 'error' })
+      }
+    } catch {
+      setListenerStatus((prev) => ({
+        ...prev,
+        [modemId]: { active: false, loading: false },
+      }))
+      setToast({ message: 'Failed to start modem listener.', type: 'error' })
+    }
+  }
+
+  const handleDeleteModem = async (modemId: number, modemName: string) => {
+    if (!confirm(`Are you sure you want to delete "${modemName}"? This will stop the listener and remove the modem.`)) {
+      return
+    }
+    try {
+      await http.delete(`/modems/${modemId}`)
+      setToast({ message: 'Modem deleted successfully.', type: 'success' })
+      await loadSavedModems()
+    } catch {
+      setToast({ message: 'Failed to delete modem.', type: 'error' })
+    }
+  }
 
   const loadSavedModems = async () => {
     setSavedModemsState('loading')
@@ -71,22 +127,15 @@ export default function Gsm() {
       const data = Array.isArray(response.data) ? response.data : []
       setSavedModems(data)
       setSavedModemsState('idle')
+      // Load listener status for all modems
+      if (data.length > 0) {
+        void loadListenerStatus(data.map((m) => m.id))
+      }
     } catch {
       setSavedModemsState('error')
     }
   }
 
-  const loadEvents = async () => {
-    setEventsState('loading')
-    try {
-      const response = await http.get<ModemEvent[]>('/modems/events', { params: { limit: 50 } })
-      const data = Array.isArray(response.data) ? response.data : []
-      setEvents(data)
-      setEventsState('idle')
-    } catch {
-      setEventsState('error')
-    }
-  }
 
   useEffect(() => {
     let isActive = true
@@ -118,7 +167,6 @@ export default function Gsm() {
 
   useEffect(() => {
     void loadSavedModems()
-    void loadEvents()
   }, [])
 
   useEffect(() => {
@@ -173,14 +221,35 @@ export default function Gsm() {
     setStatusMessage('')
 
     try {
-      const response = await http.post('/modems/test', { port: selectedPort })
+      let response = await http.post('/modems/test', { port: selectedPort, baudRate: 115200 })
+      if (!response.data?.ok) {
+        response = await http.post('/modems/test', { port: selectedPort, baudRate: 9600 })
+      }
       setTestStatus('success')
-      setTestMessage(response.data?.response ?? 'Modem responded.')
+      setTestMessage(
+        `Modem responded at ${response.data?.baudRate ?? 'unknown'} baud.`
+      )
       setStep(2)
       await loadStatus()
     } catch {
       setTestStatus('error')
-      setTestMessage('Unable to test the modem.')
+      setTestMessage('Unable to test the modem at 115200 or 9600.')
+    }
+  }
+
+  const handleScanPorts = async () => {
+    setScanStatus('loading')
+    setScanMessage('')
+    try {
+      const response = await http.post<PortOption[]>('/modems/test-all')
+      const data = Array.isArray(response.data) ? response.data : []
+      setPorts(data)
+      const okCount = data.filter((item) => item.ok).length
+      setScanMessage(okCount ? `Found ${okCount} responsive port(s).` : 'No responsive ports found.')
+      setScanStatus('idle')
+    } catch {
+      setScanStatus('error')
+      setScanMessage('Unable to test ports.')
     }
   }
 
@@ -221,12 +290,6 @@ export default function Gsm() {
         ? 'border-destructive/40 bg-destructive/10 text-destructive'
         : 'border-border bg-muted/40 text-muted-foreground'
 
-  const eventBadgeStyle = (type: string) => {
-    if (type.includes('error')) return 'border-destructive/40 bg-destructive/10 text-destructive'
-    if (type.includes('sms')) return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600'
-    return 'border-border bg-muted/40 text-muted-foreground'
-  }
-
   return (
     <div className='space-y-8'>
       {toast ? (
@@ -242,7 +305,7 @@ export default function Gsm() {
           </div>
         </div>
       ) : null}
-      <section className='rounded-3xl border border-border bg-card p-8 shadow-sm'>
+      <section className='rounded-3xl border border-border bg-card p-8 shadow-[0_12px_28px_rgba(15,23,42,0.06)]'>
         <p className='text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground'>GSM</p>
         <h1 className='mt-3 text-3xl font-semibold text-foreground'>GSM Gateway</h1>
         <p className='mt-2 max-w-xl text-sm text-muted-foreground'>
@@ -327,11 +390,34 @@ export default function Gsm() {
                         {portsHelper}
                       </p>
                     ) : null}
-                    <div
-                      className={`mt-1 inline-flex w-fit rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] ${testBadgeStyle}`}
-                    >
-                      {portsStatus === 'loading' ? 'Loading ports' : portsStatus === 'error' ? 'Ports error' : 'Ports ready'}
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <div
+                        className={`inline-flex w-fit rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] ${testBadgeStyle}`}
+                      >
+                        {portsStatus === 'loading'
+                          ? 'Loading ports'
+                          : portsStatus === 'error'
+                            ? 'Ports error'
+                            : 'Ports ready'}
+                      </div>
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        onClick={handleScanPorts}
+                        disabled={scanStatus === 'loading'}
+                      >
+                        {scanStatus === 'loading' ? 'Testing...' : 'Test all ports'}
+                      </Button>
                     </div>
+                    {scanMessage ? (
+                      <p
+                        className={`text-xs ${
+                          scanStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                        }`}
+                      >
+                        {scanMessage}
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <div className='grid gap-3 rounded-2xl border border-border bg-muted/30 p-4 text-sm text-muted-foreground'>
@@ -371,12 +457,16 @@ export default function Gsm() {
                       <div className='flex items-center justify-between gap-2'>
                         <span className='text-xs uppercase tracking-[0.2em]'>Modem status</span>
                         <Button
-                          size='sm'
+                          size='icon'
                           variant='outline'
                           onClick={loadStatus}
                           disabled={statusState === 'loading' || !selectedPort}
+                          aria-label='Refresh modem status'
+                          title='Refresh'
                         >
-                          {statusState === 'loading' ? 'Refreshing...' : 'Refresh'}
+                          <RefreshCw
+                            className={statusState === 'loading' ? 'h-4 w-4 animate-spin' : 'h-4 w-4'}
+                          />
                         </Button>
                       </div>
                       {statusState === 'loading' ? (
@@ -465,95 +555,120 @@ export default function Gsm() {
       </section>
 
       <section className='grid gap-6 lg:grid-cols-[1.4fr_0.6fr]'>
-        <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
-          <div className='flex items-center justify-between gap-4'>
-            <div>
-              <h3 className='text-lg font-semibold text-foreground'>Saved modems</h3>
-              <p className='text-sm text-muted-foreground'>
-                Keep track of registered GSM devices for routing.
-              </p>
-            </div>
-            <Button variant='outline' onClick={loadSavedModems} disabled={savedModemsState === 'loading'}>
-              {savedModemsState === 'loading' ? 'Refreshing...' : 'Refresh'}
-            </Button>
-          </div>
-          <div className='mt-4'>
-            {savedModemsState === 'error' ? (
-              <div className='rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive'>
-                Unable to load saved modems.
-              </div>
-            ) : savedModems.length === 0 ? (
-              <div className='rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground'>
-                No modems listed yet. Add one to begin routing.
-              </div>
-            ) : (
-              <div className='grid gap-3'>
-                {savedModems.map((modem) => (
-                  <div
-                    key={modem.id}
-                    className='flex items-center justify-between rounded-xl border border-border bg-background/60 p-4'
-                  >
-                    <div>
-                      <div className='text-sm font-semibold text-foreground'>{modem.friendlyName}</div>
-                      <div className='text-xs text-muted-foreground'>Port: {modem.comPort}</div>
-                    </div>
-                    <span className='rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[10px] font-semibold uppercase text-emerald-600'>
-                      Saved
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
         <div className='grid gap-6'>
-          <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
-            <div className='flex items-center justify-between gap-3'>
+          <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
+            <div className='flex items-center justify-between gap-4'>
               <div>
-                <h3 className='text-lg font-semibold text-foreground'>Modem events</h3>
+                <h3 className='text-lg font-semibold text-foreground'>Saved modems</h3>
                 <p className='text-sm text-muted-foreground'>
-                  Recent activity from the modem listener.
+                  Keep track of registered GSM devices for routing.
                 </p>
               </div>
-              <Button variant='outline' onClick={loadEvents} disabled={eventsState === 'loading'}>
-                {eventsState === 'loading' ? 'Refreshing...' : 'Refresh'}
+              <Button
+                variant='outline'
+                size='icon'
+                onClick={loadSavedModems}
+                disabled={savedModemsState === 'loading'}
+                aria-label='Refresh saved modems'
+                title='Refresh'
+              >
+                <RefreshCw
+                  className={savedModemsState === 'loading' ? 'h-4 w-4 animate-spin' : 'h-4 w-4'}
+                />
               </Button>
             </div>
             <div className='mt-4'>
-              {eventsState === 'error' ? (
+              {savedModemsState === 'error' ? (
                 <div className='rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive'>
-                  Unable to load modem events.
+                  Unable to load saved modems.
                 </div>
-              ) : events.length === 0 ? (
+              ) : savedModems.length === 0 ? (
                 <div className='rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground'>
-                  No events recorded yet.
+                  No modems listed yet. Add one to begin routing.
                 </div>
               ) : (
                 <div className='grid gap-3'>
-                  {events.slice(0, 6).map((event) => (
-                    <div key={event.id} className='rounded-xl border border-border bg-background/60 p-4'>
-                      <div className='flex items-center justify-between gap-2 text-xs text-muted-foreground'>
-                        <span>{event.modemName}</span>
-                        <span>{event.createdAt}</span>
+                  {savedModems.map((modem) => {
+                    const status = listenerStatus[modem.id]
+                    const isActive = status?.active ?? false
+                    const isLoading = status?.loading ?? false
+
+                    return (
+                      <div
+                        key={modem.id}
+                        className='flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 shadow-[0_3px_0_0_rgba(0,0,0,0.8)]'
+                      >
+                        <div className='flex items-center gap-3'>
+                          <div
+                            className={`h-2.5 w-2.5 rounded-full ${
+                              isActive ? 'bg-emerald-500' : 'bg-muted-foreground/40'
+                            }`}
+                            title={isActive ? 'Listener active' : 'Listener inactive'}
+                          />
+                          <div>
+                            <div className='text-sm font-semibold text-foreground'>
+                              {modem.friendlyName}
+                            </div>
+                            <div className='text-xs text-muted-foreground'>
+                              Port: {modem.comPort}
+                              <span className='ml-2'>
+                                {isActive ? (
+                                  <span className='text-emerald-600'>Active</span>
+                                ) : (
+                                  <span className='text-muted-foreground'>Inactive</span>
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className='flex items-center gap-2'>
+                          {!isActive && (
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              onClick={() => handleStartListener(modem.id)}
+                              disabled={isLoading}
+                              title='Start listener'
+                            >
+                              {isLoading ? (
+                                <RefreshCw className='h-4 w-4 animate-spin' />
+                              ) : (
+                                <Play className='h-4 w-4' />
+                              )}
+                              <span className='ml-1'>Start</span>
+                            </Button>
+                          )}
+                          <Button size='sm' variant='outline' asChild>
+                            <Link to={`/gsm/${modem.id}/sms`}>SMS</Link>
+                          </Button>
+                          <Button size='sm' variant='outline' asChild>
+                            <Link to={`/gsm/${modem.id}/events`}>Events</Link>
+                          </Button>
+                          <Button size='sm' variant='outline' asChild title='SQL Connector'>
+                            <Link to={`/gsm/${modem.id}/sql`}>
+                              <Database className='h-4 w-4' />
+                            </Link>
+                          </Button>
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => handleDeleteModem(modem.id, modem.friendlyName)}
+                            title='Delete modem'
+                            className='text-destructive hover:bg-destructive/10'
+                          >
+                            <Trash2 className='h-4 w-4' />
+                          </Button>
+                        </div>
                       </div>
-                      <div className='mt-2 flex items-center justify-between gap-2'>
-                        <div className='text-sm text-foreground'>{event.message}</div>
-                        <span
-                          className={`rounded-full border px-2 py-1 text-[10px] font-semibold uppercase ${eventBadgeStyle(
-                            event.type
-                          )}`}
-                        >
-                          {event.type.replaceAll('_', ' ')}
-                        </span>
-                      </div>
-                      <div className='mt-1 text-xs text-muted-foreground'>Port: {event.comPort}</div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
           </div>
-          <div className='rounded-2xl border border-border bg-card p-6 shadow-sm'>
+        </div>
+        <div className='grid gap-6'>
+          <div className='rounded-2xl border border-border bg-card p-6 shadow-[0_10px_22px_rgba(15,23,42,0.05)]'>
             <h3 className='text-lg font-semibold text-foreground'>GSM health tips</h3>
             <p className='text-sm text-muted-foreground'>
               Keep diagnostics steady and avoid dropped messages.

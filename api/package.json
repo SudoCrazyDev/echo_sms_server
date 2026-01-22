@@ -53,6 +53,7 @@
     "@adonisjs/core": "^6.18.0",
     "@adonisjs/cors": "^2.2.1",
     "@adonisjs/lucid": "^21.8.2",
+    "@adonisjs/transmit": "^2.0.2",
     "luxon": "^3.7.2",
     "mysql2": "^3.16.1",
     "reflect-metadata": "^0.2.2",
