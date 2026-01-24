@@ -18,15 +18,22 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
       : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
   }`
 
+const RETRY_INTERVAL_MS = 3000
+
 function App() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [statusMessage, setStatusMessage] = useState('')
   const [showWelcome, setShowWelcome] = useState(true)
   const [isExiting, setIsExiting] = useState(false)
+  const [retryCount, setRetryCount] = useState(0)
 
-  const checkHealth = async () => {
+  const checkHealth = async (isRetry = false) => {
     setStatus('loading')
     setStatusMessage('')
+
+    if (isRetry) {
+      setRetryCount((prev) => prev + 1)
+    }
 
     try {
       await http.get('/health')
@@ -41,6 +48,17 @@ function App() {
   useEffect(() => {
     checkHealth()
   }, [])
+
+  // Auto-retry when status is error
+  useEffect(() => {
+    if (status !== 'error') return
+
+    const timeout = setTimeout(() => {
+      checkHealth(true)
+    }, RETRY_INTERVAL_MS)
+
+    return () => clearTimeout(timeout)
+  }, [status, retryCount])
 
   useEffect(() => {
     if (status !== 'ready' || !showWelcome) return
@@ -131,8 +149,9 @@ function App() {
           <LoadingScreen
             status={status === 'ready' ? 'loading' : status}
             message={statusMessage}
-            onRetry={checkHealth}
+            onRetry={() => checkHealth(true)}
             isExiting={isExiting}
+            retryCount={retryCount}
           />
         ) : null}
       </div>

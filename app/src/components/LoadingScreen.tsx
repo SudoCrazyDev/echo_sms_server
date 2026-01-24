@@ -5,6 +5,7 @@ type LoadingScreenProps = {
   message?: string
   onRetry?: () => void
   isExiting?: boolean
+  retryCount?: number
 }
 
 export default function LoadingScreen({
@@ -12,6 +13,7 @@ export default function LoadingScreen({
   message,
   onRetry,
   isExiting = false,
+  retryCount = 0,
 }: LoadingScreenProps) {
   return (
     <div
@@ -43,9 +45,20 @@ export default function LoadingScreen({
 
         {message ? <p className='mt-3 text-sm text-muted-foreground'>{message}</p> : null}
 
+        {retryCount > 0 ? (
+          <div className='mt-4 flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700'>
+            <span className='flex h-5 w-5 items-center justify-center rounded-full bg-amber-200 text-[10px] font-semibold'>
+              {retryCount}
+            </span>
+            <span>
+              {retryCount === 1 ? 'Retry attempt' : 'Retry attempts'} — auto-retrying every 3s
+            </span>
+          </div>
+        ) : null}
+
         {status === 'error' ? (
-          <div className='mt-6 flex flex-col gap-3'>
-            <Button onClick={onRetry}>Retry health check</Button>
+          <div className='mt-4 flex flex-col gap-3'>
+            <Button onClick={onRetry}>Retry now</Button>
             <p className='text-xs text-muted-foreground'>
               Ensure the Adonis API is running on <span className='font-medium'>http://localhost:3333</span>.
             </p>
