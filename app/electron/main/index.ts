@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, ipcMain, Menu, globalShortcut } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, Menu, globalShortcut, Tray, nativeImage } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -40,8 +40,47 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 let win: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
+const trayIconPath = path.join(process.env.APP_ROOT, 'build', 'icon.ico')
+
+const getTrayIcon = () => {
+  const image = nativeImage.createFromPath(trayIconPath)
+  if (image.isEmpty()) {
+    return nativeImage.createFromPath(path.join(process.env.VITE_PUBLIC, 'favicon.ico'))
+  }
+  return image
+}
+
+const showWindow = () => {
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+const createTray = () => {
+  if (tray) return
+  tray = new Tray(getTrayIcon())
+  tray.setToolTip('Echo SMS Server')
+  tray.on('click', showWindow)
+  tray.on('double-click', showWindow)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Show', click: showWindow },
+      { type: 'separator' },
+      {
+        label: 'Quit',
+        click: () => {
+          isQuitting = true
+          app.quit()
+        },
+      },
+    ])
+  )
+}
 
 async function createWindow() {
   win = new BrowserWindow({
@@ -84,6 +123,17 @@ async function createWindow() {
     win.loadFile(indexHtml)
   }
 
+  win.on('minimize', (event) => {
+    event.preventDefault()
+    win?.hide()
+  })
+
+  win.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    win?.hide()
+  })
+
   // Test actively push message to the Electron-Renderer
   win.webContents.on('did-finish-load', () => {
     win?.webContents.send('main-process-message', new Date().toLocaleString())
@@ -99,12 +149,18 @@ async function createWindow() {
   update(win)
 }
 
-app.whenReady().then(createWindow)
+app.whenReady().then(() => {
+  createWindow()
+  createTray()
+  if (process.platform === 'win32' && app.isPackaged) {
+    app.setLoginItemSettings({ openAtLogin: true })
+  }
+})
 
 app.on('window-all-closed', () => {
   win = null
   globalShortcut.unregisterAll()
-  if (process.platform !== 'darwin') app.quit()
+  if (process.platform !== 'darwin' && isQuitting) app.quit()
 })
 
 app.on('second-instance', () => {
